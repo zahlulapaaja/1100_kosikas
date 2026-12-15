@@ -16,6 +16,10 @@ class BookingController extends Controller
      */
     public function index(Request $request)
     {
+        $perPage = in_array((int) $request->per_page, [10, 25, 50, 100])
+            ? (int) $request->per_page
+            : 10;
+
         $bookings = Booking::when($request->q, function ($query) use ($request) {
             $query->where('pnr', 'like', "%{$request->q}%")
                 ->orWhereHas('passengers', function ($q) use ($request) {
@@ -28,7 +32,7 @@ class BookingController extends Controller
                 'passengers' => fn($q) => $q->orderBy('id')->limit(1),
             ])
             ->latest()
-            ->paginate(10)
+            ->paginate($perPage)
             ->withQueryString();
 
         return view('bookings.index', compact('bookings'));
