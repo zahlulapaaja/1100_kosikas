@@ -2,10 +2,15 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Penerbangan;
 use App\Models\Maskapai;
+use App\Models\Penerbangan;
 use App\Models\Wilayah;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 class PenerbanganController extends Controller
 {
@@ -27,26 +32,249 @@ class PenerbanganController extends Controller
             ->get();
 
         $jadwals = collect();
+        $sumberJadwal = 'database';
+        $infoSumber = null;
 
         if ($request->filled('wilayah_asal_id') && $request->filled('wilayah_tujuan_id')) {
+            $asal = Wilayah::find($request->wilayah_asal_id);
+            $tujuan = Wilayah::find($request->wilayah_tujuan_id);
 
-            $jadwals = Penerbangan::with([
-                'asal',
-                'tujuan',
-                'maskapai',
-                'transit',
-                'transitMaskapai',
-            ])
-                ->where('wilayah_asal_id', $request->wilayah_asal_id)
-                ->where('wilayah_tujuan_id', $request->wilayah_tujuan_id)
-                ->orderBy('jam_berangkat')
-                ->get();
+            $jadwalsManual = $this->ambilJadwalDatabase(
+                (int) $request->wilayah_asal_id,
+                (int) $request->wilayah_tujuan_id
+            );
+
+            $tanggal = $request->filled('tanggal')
+                ? Carbon::parse($request->input('tanggal'))->format('Y-m-d')
+                : now()->addDay()->format('Y-m-d');
+
+            if ($asal && $tujuan && ! empty($asal->code_iata) && ! empty($tujuan->code_iata)) {
+                $hasilApi = $this->ambilJadwalDariApi($asal, $tujuan, $tanggal);
+
+                if ($hasilApi['ok'] && $hasilApi['items']->isNotEmpty()) {
+                    $jadwals = $hasilApi['items'];
+                    $sumberJadwal = 'api';
+                } else {
+                    $jadwals = $jadwalsManual;
+                    $sumberJadwal = 'database_fallback';
+
+                    if ($hasilApi['ok'] && $hasilApi['items']->isEmpty()) {
+                        $infoSumber = 'Jadwal dari API tidak ditemukan untuk rute & tanggal ini; menampilkan jadwal manual dari database.';
+                    } else {
+                        $infoSumber = $hasilApi['reason'] ?? 'Menampilkan jadwal manual dari database.';
+                    }
+                }
+            } else {
+                $jadwals = $jadwalsManual;
+                $sumberJadwal = 'database';
+                $infoSumber = 'Kode IATA bandara belum lengkap, menampilkan jadwal manual dari database.';
+            }
         }
 
         return view('penerbangan.index', compact(
             'wilayahs',
-            'jadwals'
+            'jadwals',
+            'sumberJadwal',
+            'infoSumber'
         ));
+    }
+
+    /**
+     * Ambil jadwal manual dari database
+     */
+    private function ambilJadwalDatabase(int $asalId, int $tujuanId): Collection
+    {
+        return Penerbangan::with([
+            'asal',
+            'tujuan',
+            'maskapai',
+            'transit',
+            'transitMaskapai',
+        ])
+            ->where('wilayah_asal_id', $asalId)
+            ->where('wilayah_tujuan_id', $tujuanId)
+            ->orderBy('jam_berangkat')
+            ->get();
+    }
+
+    /**
+     * Panggil endpoint future flights Aviationstack dengan cache & deteksi limit.
+     * Mengembalikan ['ok' => bool, 'items' => Collection, 'reason' => ?string]
+     */
+    private function ambilJadwalDariApi(Wilayah $asal, Wilayah $tujuan, string $tanggal): array
+    {
+        $apiKey = config('services.aviationstack.key');
+        $baseUrl = rtrim((string) config('services.aviationstack.base_url'), '/');
+        $endpoint = ltrim((string) config('services.aviationstack.endpoint'), '/');
+        $ttl = (int) config('services.aviationstack.cache_ttl', 3600);
+
+        if (empty($apiKey)) {
+            return [
+                'ok' => false,
+                'items' => collect(),
+                'reason' => 'API key Aviationstack belum dikonfigurasi; memakai data database.',
+            ];
+        }
+
+        $cacheKey = sprintf(
+            'aviationstack:%s:%s:%s:%s',
+            $endpoint,
+            strtoupper($asal->code_iata),
+            strtoupper($tujuan->code_iata),
+            $tanggal
+        );
+
+        // Jika sebelumnya sempat terkena limit/error, simpan status fallback sebentar agar tidak spam API
+        $cooldownKey = 'aviationstack:cooldown';
+        if (Cache::has($cooldownKey)) {
+            return [
+                'ok' => false,
+                'items' => collect(),
+                'reason' => 'Limit/kuota API sempat tercapai; sementara memakai data manual dari database.',
+            ];
+        }
+
+        try {
+            $payload = Cache::remember($cacheKey, $ttl, function () use ($baseUrl, $endpoint, $apiKey, $asal, $tujuan, $tanggal) {
+                $response = Http::timeout((int) config('services.aviationstack.timeout', 15))
+                    ->acceptJson()
+                    ->get("{$baseUrl}/{$endpoint}", [
+                        'access_key' => $apiKey,
+                        'iataCode'   => strtoupper($asal->code_iata),
+                        'type'       => 'departure',
+                        'date'       => $tanggal,
+                        'arr_iata'   => strtoupper($tujuan->code_iata),
+                        'limit'      => 1000,
+                    ]);
+
+                if ($response->status() === 429) {
+                    throw new \RuntimeException('API_LIMIT_REACHED: HTTP 429 (rate/usage limit).');
+                }
+
+                if ($response->failed()) {
+                    throw new \RuntimeException('API_HTTP_ERROR: HTTP ' . $response->status());
+                }
+
+                $json = $response->json();
+
+                if (is_array($json) && isset($json['error'])) {
+                    $code = data_get($json, 'error.code', 'unknown');
+                    $msg = data_get($json, 'error.message', 'Error dari Aviationstack');
+                    throw new \RuntimeException("API_ERROR [{$code}]: {$msg}");
+                }
+
+                return $json;
+            });
+
+            $rows = collect(data_get($payload, 'data', []));
+
+            // Filter ke bandara tujuan yang dipilih
+            $tujuanIata = strtoupper($tujuan->code_iata);
+            Log::info('DEBUG AVIATIONSTACK', [
+                'asal_db' => $asal->code_iata,
+                'tujuan_db' => $tujuan->code_iata,
+                'tanggal' => $tanggal,
+                'total_data_api' => $rows->count(),
+                'sample_arrival' => $rows->take(3)->pluck('arrival')->all(),
+            ]);
+            $filtered = $rows->filter(function ($item) use ($tujuanIata) {
+                $arrIata = strtoupper((string) (
+                    data_get($item, 'arrival.iataCode')
+                    ?? data_get($item, 'arrival.iata')
+                    ?? data_get($item, 'arrival.icaoCode')
+                    ?? ''
+                ));
+
+                return $arrIata === $tujuanIata;
+            });
+
+            $mapped = $this->petakanKeFormatJadwal($filtered, $asal, $tujuan);
+
+            return [
+                'ok' => true,
+                'items' => $mapped,
+                'reason' => null,
+            ];
+        } catch (\Throwable $e) {
+            Log::warning('Fallback ke database pada PenerbanganController: ' . $e->getMessage());
+
+            // Aktifkan cooldown singkat (misal 15 menit) bila terindikasi limit/kuota/akses
+            $pesan = $e->getMessage();
+            if (
+                str_contains($pesan, '429') ||
+                str_contains($pesan, 'limit') ||
+                str_contains($pesan, 'usage') ||
+                str_contains($pesan, 'access_key') ||
+                str_contains($pesan, 'subscription')
+            ) {
+                Cache::put($cooldownKey, true, now()->addMinutes(15));
+            }
+
+            return [
+                'ok' => false,
+                'items' => collect(),
+                'reason' => 'Limit API tercapai atau layanan API tidak tersedia; menampilkan data manual dari database.',
+            ];
+        }
+    }
+
+    /**
+     * Petakan respons JSON Aviationstack menjadi objek yang mirip struktur Eloquent Penerbangan
+     */
+    private function petakanKeFormatJadwal(Collection $rows, Wilayah $asal, Wilayah $tujuan): Collection
+    {
+        $maskapaiMap = Maskapai::all()->keyBy(fn($m) => strtoupper((string) ($m->code_iata ?? $m->kode_iata ?? '')));
+
+        return $rows->map(function ($item, $index) use ($asal, $tujuan, $maskapaiMap) {
+            $airlineIata = strtoupper((string) (
+                data_get($item, 'airline.iataCode')
+                ?? data_get($item, 'airline.iata')
+                ?? ''
+            ));
+            $airlineName = data_get($item, 'airline.name')
+                ?? optional($maskapaiMap->get($airlineIata))->name
+                ?? ($airlineIata ?: 'Maskapai');
+
+            $depRaw = data_get($item, 'departure.scheduledTime') ?? data_get($item, 'departure.scheduled');
+            $arrRaw = data_get($item, 'arrival.scheduledTime') ?? data_get($item, 'arrival.scheduled');
+
+            return (object) [
+                'id' => 'api_' . $index,
+                'is_from_api' => true,
+                'wilayah_asal_id' => $asal->id,
+                'wilayah_tujuan_id' => $tujuan->id,
+                'asal' => $asal,
+                'tujuan' => $tujuan,
+                'maskapai' => $maskapaiMap->get($airlineIata) ?? (object) [
+                    'name' => $airlineName,
+                    'code_iata' => $airlineIata,
+                ],
+                'nomor_penerbangan' => data_get($item, 'flight.iataNumber')
+                    ?? data_get($item, 'flight.number')
+                    ?? '-',
+                'jam_berangkat' => $this->ambilJamMenit($depRaw),
+                'jam_sampai' => $this->ambilJamMenit($arrRaw),
+                'punya_transit' => false,
+                'transit' => null,
+                'transitMaskapai' => null,
+                'transit_durasi_menit' => null,
+            ];
+        })->sortBy('jam_berangkat')->values();
+    }
+
+    private function ambilJamMenit(?string $waktu): string
+    {
+        if (empty($waktu)) {
+            return '--:--';
+        }
+
+        try {
+            // Menangani format ISO 8601 maupun "YYYY-MM-DD HH:mm:ss"
+            $clean = str_replace(' ', 'T', trim($waktu));
+            return Carbon::parse($clean)->format('H:i');
+        } catch (\Throwable) {
+            return substr($waktu, 11, 5) ?: '--:--';
+        }
     }
 
     /**
@@ -172,10 +400,6 @@ class PenerbanganController extends Controller
      |  Helper transit
      | ===================================================================== */
 
-    /**
-     * Daftar bandara yang boleh dipilih sebagai bandara transit
-     * (tidak boleh sama dengan asal atau tujuan).
-     */
     private function daftarWilayahTransit(int $asalId, int $tujuanId)
     {
         return Wilayah::where('is_active', true)
@@ -184,13 +408,6 @@ class PenerbanganController extends Controller
             ->get();
     }
 
-    /**
-     * Aturan validasi field transit.
-     *
-     * - Saat tambah (store): asal/tujuan ada di request, pakai "different".
-     * - Saat edit (update): asal/tujuan tidak ada di form, pakai "not_in"
-     *   dengan data dari jadwal yang tersimpan.
-     */
     private function aturanTransit(?Penerbangan $penerbangan = null): array
     {
         $aturanBandara = [
@@ -215,10 +432,6 @@ class PenerbanganController extends Controller
         ];
     }
 
-    /**
-     * Lama transit wajib lebih dari 0 menit jika penerbangan transit.
-     * Mengembalikan redirect error, atau null jika valid.
-     */
     private function cekDurasiTransit(Request $request)
     {
         if (! $request->boolean('punya_transit')) {
@@ -237,10 +450,6 @@ class PenerbanganController extends Controller
         return null;
     }
 
-    /**
-     * Ubah input form transit menjadi kolom database.
-     * Jika tidak transit, semua kolom transit dikosongkan.
-     */
     private function normalisasiTransit(array $validated, Request $request): array
     {
         $punyaTransit = $request->boolean('punya_transit');

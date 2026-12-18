@@ -35,4 +35,12 @@ return [
         ],
     ],
 
+    'aviationstack' => [
+        'key' => env('AVIATIONSTACK_API_KEY'),
+        'base_url' => env('AVIATIONSTACK_BASE_URL', 'https://api.aviationstack.com/v1'),
+        'endpoint' => env('AVIATIONSTACK_FUTURE_ENDPOINT', 'flightsFuture'),
+        'timeout' => (int) env('AVIATIONSTACK_TIMEOUT', 8),
+        'cache_ttl' => (int) env('AVIATIONSTACK_CACHE_TTL', 3600), // detik (mis. 1 jam)
+    ],
+
 ];

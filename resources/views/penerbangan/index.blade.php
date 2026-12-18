@@ -265,10 +265,7 @@
 
                             @foreach ($wilayahs as $wilayah)
                             <option value="{{ $wilayah->id }}" @selected(request('wilayah_asal_id')==$wilayah->id)>
-
-                                {{ $wilayah->code_iata }}
-                                - {{ $wilayah->city_name }}
-                                ({{ $wilayah->airport_name }})
+                                {{ $wilayah->code_iata }} - {{ $wilayah->city_name }} ({{ $wilayah->airport_name }})
                             </option>
                             @endforeach
 
@@ -280,11 +277,11 @@
                     <div class="col-md-1 text-center">
 
                         <label class="form-label fw-semibold d-none d-md-block">
-                            &nbsp;
+                             
                         </label>
 
                         <button type="button" class="btn btn-outline-secondary btn-swap-wilayah"
-                            title="Tukar Asal &amp; Tujuan" onclick="tukarWilayah()">
+                            title="Tukar Asal & Tujuan" onclick="tukarWilayah()">
 
                             <i class="bi bi-arrow-left-right"></i>
 
@@ -307,10 +304,7 @@
 
                             @foreach ($wilayahs as $wilayah)
                             <option value="{{ $wilayah->id }}" @selected(request('wilayah_tujuan_id')==$wilayah->id)>
-
-                                {{ $wilayah->code_iata }}
-                                - {{ $wilayah->city_name }}
-                                ({{ $wilayah->airport_name }})
+                                {{ $wilayah->code_iata }} - {{ $wilayah->city_name }} ({{ $wilayah->airport_name }})
                             </option>
                             @endforeach
 
@@ -318,7 +312,7 @@
 
                     </div>
 
-                    {{-- Tanggal (client-side saja, untuk label di gambar) --}}
+                    {{-- Tanggal (default besok, sinkron dengan Controller) --}}
                     <div class="col-md-2">
 
                         <label class="form-label fw-semibold">
@@ -326,7 +320,7 @@
                         </label>
 
                         <input type="date" id="tanggalPenerbangan" name="tanggal"
-                            value="{{ request('tanggal', now()->format('Y-m-d')) }}" class="form-control">
+                            value="{{ request('tanggal', now()->addDay()->format('Y-m-d')) }}" class="form-control">
 
                     </div>
 
@@ -345,13 +339,26 @@
         </div>
     </div>
 
+    {{-- Info sumber jadwal (API vs Fallback Database) --}}
+    @if (request('wilayah_asal_id') && request('wilayah_tujuan_id'))
+    @if (($sumberJadwal ?? '') === 'api')
+    <div class="alert alert-info py-2 small mb-4">
+        <i class="bi bi-cloud-check me-1"></i>
+        Menampilkan jadwal penerbangan langsung dari API Aviationstack.
+    </div>
+    @elseif (!empty($infoSumber))
+    <div class="alert {{ ($sumberJadwal ?? '') === 'database_fallback' ? 'alert-warning' : 'alert-info' }} py-2 small mb-4">
+        <i class="bi bi-info-circle me-1"></i>
+        {{ $infoSumber }}
+    </div>
+    @endif
+    @endif
 
     {{-- Hanya tampil jika sudah memilih asal dan tujuan --}}
     @if (request('wilayah_asal_id') && request('wilayah_tujuan_id'))
 
     @php
     $asal = $wilayahs->firstWhere('id', request('wilayah_asal_id'));
-
     $tujuan = $wilayahs->firstWhere('id', request('wilayah_tujuan_id'));
 
     // Semua maskapai yang muncul di jadwal (maskapai pertama + maskapai lanjutan)
@@ -360,8 +367,10 @@
     ->toBase()
     ->merge($jadwals->pluck('transitMaskapai')->toBase())
     ->filter()
-    ->unique('id')
-    ->sortBy('name');
+    ->unique(function ($mk) {
+    return data_get($mk, 'id') ?? (strtoupper((string) data_get($mk, 'code_iata')) . '|' . data_get($mk, 'name'));
+    })
+    ->sortBy(fn ($mk) => data_get($mk, 'name', ''));
 
     // Cari path logo maskapai (null jika file tidak ada)
     $resolveLogo = function ($mk) {
@@ -369,8 +378,8 @@
     return null;
     }
 
-    $logo = $mk->logo ?? null;
-    $kode = $mk->code_iata ?? null;
+    $logo = data_get($mk, 'logo');
+    $kode = data_get($mk, 'code_iata');
 
     if ($logo && file_exists(public_path($logo))) {
     return asset($logo);
@@ -398,11 +407,11 @@
     return in_array($tz, \DateTimeZone::listIdentifiers()) ? $tz : 'Asia/Jakarta';
     };
 
-    $tzAsal = $resolveTz($asal->timezone);
-    $tzTujuan = $resolveTz($tujuan->timezone);
+    $tzAsal = $resolveTz($asal?->timezone);
+    $tzTujuan = $resolveTz($tujuan?->timezone);
 
-    // Tanggal acuan (untuk jaga-jaga perubahan DST di rute internasional)
-    $tanggalRef = request('tanggal', now()->format('Y-m-d'));
+    // Tanggal acuan (sinkron dengan default controller: besok)
+    $tanggalRef = request('tanggal', now()->addDay()->format('Y-m-d'));
 
     $refAsal = \Carbon\Carbon::parse($tanggalRef . ' 12:00:00', $tzAsal);
     $refTujuan = \Carbon\Carbon::parse($tanggalRef . ' 12:00:00', $tzTujuan);
@@ -411,7 +420,6 @@
     $tzAsalLabel = $refAsal->format('T');
     $tzTujuanLabel = $refTujuan->format('T');
     @endphp
-
 
     {{-- Header Rute --}}
     <div class="card border-0 shadow-sm mb-4">
@@ -464,14 +472,10 @@
 
     </div>
 
-
     {{-- Daftar Jadwal --}}
     <div class="card border-0 shadow-sm">
 
-        <div
-            class="card-header bg-white
-                        d-flex justify-content-between
-                        align-items-center flex-wrap gap-2">
+        <div class="card-header bg-white d-flex justify-content-between align-items-center flex-wrap gap-2">
 
             <div>
                 <h5 class="mb-0">
@@ -520,7 +524,7 @@
         <div class="card-body p-0">
 
             @if ($jadwals->count())
-            {{-- Toolbar Filter Maskapai & Rentang Waktu --}}
+            {{-- Toolbar Filter Maskapai, Rentang Waktu & Toggle Tanpa Logo --}}
             <div class="p-3 border-bottom bg-light">
 
                 <div class="row g-2 align-items-end">
@@ -535,8 +539,14 @@
                             <option value="">Semua Maskapai</option>
 
                             @foreach ($daftarMaskapai as $mk)
-                            <option value="{{ $mk->id }}">{{ $mk->name }}
-                                ({{ $mk->code_iata }})
+                            @php
+                            $mkFilterKey = data_get($mk, 'id') ?? ('code:' . strtoupper((string) data_get($mk, 'code_iata')));
+                            @endphp
+                            <option value="{{ $mkFilterKey }}">
+                                {{ data_get($mk, 'name') }}
+                                @if (data_get($mk, 'code_iata'))
+                                ({{ data_get($mk, 'code_iata') }})
+                                @endif
                             </option>
                             @endforeach
                         </select>
@@ -566,7 +576,16 @@
 
                 </div>
 
-                <div class="small text-muted mt-2" id="filterInfoText"></div>
+                <div class="d-flex justify-content-between align-items-center mt-2 flex-wrap gap-2">
+                    <div class="small text-muted" id="filterInfoText"></div>
+
+                    <div class="form-check form-switch mb-0">
+                        <input class="form-check-input" type="checkbox" id="toggleTanpaLogo" onchange="filterJadwal()">
+                        <label class="form-check-label small fw-semibold" for="toggleTanpaLogo">
+                            Tampilkan maskapai tanpa logo
+                        </label>
+                    </div>
+                </div>
 
             </div>
 
@@ -623,15 +642,50 @@
 
                         @foreach ($jadwals as $jadwal)
                         @php
-                        $logoPath = $resolveLogo($jadwal->maskapai);
+                        $isFromApi = (bool) data_get($jadwal, 'is_from_api', false);
+                        $maskapaiUtama = data_get($jadwal, 'maskapai');
+                        $namaMaskapai = data_get($maskapaiUtama, 'name', 'Maskapai');
+                        $kodeMaskapai = data_get($maskapaiUtama, 'code_iata', '');
+
+                        $logoPath = $resolveLogo($maskapaiUtama);
 
                         // Jam berangkat = waktu setempat di asal, jam tiba = waktu setempat di tujuan
-                        $jamBerangkat = \Carbon\Carbon::parse($jadwal->jam_berangkat)->format('H:i:s');
-                        $jamSampai = \Carbon\Carbon::parse($jadwal->jam_sampai)->format('H:i:s');
+                        // Aman terhadap nilai '--:--' atau kosong dari API
+                        $jamBerangkatRaw = (string) data_get($jadwal, 'jam_berangkat', '');
+                        $jamSampaiRaw = (string) data_get($jadwal, 'jam_sampai', '');
 
+                        $berangkatValid = $jamBerangkatRaw !== '' && $jamBerangkatRaw !== '--:--';
+                        $sampaiValid = $jamSampaiRaw !== '' && $jamSampaiRaw !== '--:--';
+
+                        $berangkat = null;
+                        $sampai = null;
+                        $jam = 0;
+                        $sisa = 0;
+                        $durasiLabel = '-';
+                        $berangkatLabel = '--:--';
+                        $sampaiLabel = '--:--';
+
+                        if ($berangkatValid) {
+                        try {
+                        $jamBerangkat = \Carbon\Carbon::parse($jamBerangkatRaw)->format('H:i:s');
                         $berangkat = \Carbon\Carbon::parse($tanggalRef . ' ' . $jamBerangkat, $tzAsal);
-                        $sampai = \Carbon\Carbon::parse($tanggalRef . ' ' . $jamSampai, $tzTujuan);
+                        $berangkatLabel = $berangkat->format('H:i');
+                        } catch (\Throwable $e) {
+                        $berangkatValid = false;
+                        }
+                        }
 
+                        if ($sampaiValid) {
+                        try {
+                        $jamSampai = \Carbon\Carbon::parse($jamSampaiRaw)->format('H:i:s');
+                        $sampai = \Carbon\Carbon::parse($tanggalRef . ' ' . $jamSampai, $tzTujuan);
+                        $sampaiLabel = $sampai->format('H:i');
+                        } catch (\Throwable $e) {
+                        $sampaiValid = false;
+                        }
+                        }
+
+                        if ($berangkat && $sampai) {
                         // Jika tiba terlihat lebih awal dari berangkat (setelah zona disamakan), berarti lewat tengah malam
                         while ($sampai->lessThanOrEqualTo($berangkat)) {
                         $sampai->addDay();
@@ -641,50 +695,53 @@
                         $menit = (int) round(abs($berangkat->diffInMinutes($sampai)));
                         $jam = intdiv($menit, 60);
                         $sisa = $menit % 60;
+                        $durasiLabel = "{$jam}j {$sisa}m";
+                        }
 
                         // Data transit
-                        $punyaTransit = (bool) $jadwal->punya_transit;
-                        $transitKode = $punyaTransit ? $jadwal->transit?->code_iata : null;
-                        $transitDurasi = $punyaTransit ? $jadwal->transit_durasi_label : null;
+                        $punyaTransit = (bool) data_get($jadwal, 'punya_transit', false);
+                        $transitKode = $punyaTransit ? data_get($jadwal, 'transit.code_iata') : null;
+                        $transitDurasi = $punyaTransit ? data_get($jadwal, 'transit_durasi_label') : null;
 
                         // Maskapai lanjutan hanya dianggap ada jika berbeda dari maskapai pertama
-                        $maskapaiLanjut =
-                        $punyaTransit &&
-                        $jadwal->transit_maskapai_id &&
-                        $jadwal->transit_maskapai_id != $jadwal->maskapai_id
-                        ? $jadwal->transitMaskapai
+                        $transitMaskapaiId = data_get($jadwal, 'transit_maskapai_id');
+                        $maskapaiId = data_get($jadwal, 'maskapai_id');
+                        $maskapaiLanjut = ($punyaTransit && $transitMaskapaiId && $transitMaskapaiId != $maskapaiId)
+                        ? data_get($jadwal, 'transitMaskapai')
                         : null;
 
                         $logoLanjut = $resolveLogo($maskapaiLanjut);
+                        $hasLogo = !empty($logoPath) || !empty($logoLanjut);
 
-                        $namaTampil =
-                        $jadwal->maskapai->name .
-                        ($maskapaiLanjut ? ' + ' . $maskapaiLanjut->name : '');
-                        $kodeTampil =
-                        $jadwal->maskapai->code_iata .
-                        ($maskapaiLanjut ? ' + ' . $maskapaiLanjut->code_iata : '');
+                        $namaTampil = $namaMaskapai . ($maskapaiLanjut ? ' + ' . data_get($maskapaiLanjut, 'name') : '');
+                        $kodeTampil = $kodeMaskapai . (data_get($maskapaiLanjut, 'code_iata') ? ' + ' . data_get($maskapaiLanjut, 'code_iata') : '');
 
-                        // ID maskapai pertama + lanjutan, untuk filter
-                        $maskapaiIds = collect([$jadwal->maskapai_id, $jadwal->transit_maskapai_id])
-                        ->filter()
-                        ->implode(',');
+                        // ID/key maskapai pertama + lanjutan, untuk filter
+                        $maskapaiKeys = collect([
+                        data_get($maskapaiUtama, 'id') ?? ($kodeMaskapai ? 'code:' . strtoupper($kodeMaskapai) : null),
+                        data_get($maskapaiLanjut, 'id') ?? (data_get($maskapaiLanjut, 'code_iata') ? 'code:' . strtoupper(data_get($maskapaiLanjut, 'code_iata')) : null),
+                        ])->filter()->implode(',');
                         @endphp
 
-                        <tr class="jadwal-row" data-maskapai="{{ $jadwal->maskapai->name }}"
-                            data-kode="{{ $jadwal->maskapai->code_iata }}"
-                            data-maskapai-ids="{{ $maskapaiIds }}" data-logo="{{ $logoPath }}"
-                            data-berangkat="{{ $berangkat->format('H:i') }}"
-                            data-tiba="{{ $sampai->format('H:i') }}"
-                            data-durasi="{{ $jam }}j {{ $sisa }}m"
+                        <tr class="jadwal-row {{ $hasLogo ? '' : 'd-none' }}"
+                            data-has-logo="{{ $hasLogo ? '1' : '0' }}"
+                            data-maskapai="{{ $namaMaskapai }}"
+                            data-kode="{{ $kodeMaskapai }}"
+                            data-maskapai-ids="{{ $maskapaiKeys }}"
+                            data-logo="{{ $logoPath }}"
+                            data-berangkat="{{ $berangkatLabel }}"
+                            data-tiba="{{ $sampaiLabel }}"
+                            data-durasi="{{ $durasiLabel }}"
                             data-transit="{{ $transitKode }}"
                             data-transit-durasi="{{ $transitDurasi }}"
-                            data-lanjut="{{ $maskapaiLanjut?->name }}"
-                            data-kode-lanjut="{{ $maskapaiLanjut?->code_iata }}"
+                            data-lanjut="{{ data_get($maskapaiLanjut, 'name') }}"
+                            data-kode-lanjut="{{ data_get($maskapaiLanjut, 'code_iata') }}"
                             data-logo-lanjut="{{ $logoLanjut }}">
 
                             <td class="px-4">
 
-                                <input type="checkbox" class="form-check-input jadwal-checkbox" checked
+                                <input type="checkbox" class="form-check-input jadwal-checkbox"
+                                    {{ $hasLogo ? 'checked' : '' }}
                                     onchange="syncCheckAllState()">
 
                             </td>
@@ -699,7 +756,7 @@
                                         @if ($logoPath)
                                         <div class="airline-logo-circle">
                                             <img src="{{ $logoPath }}"
-                                                alt="{{ $jadwal->maskapai->name }}"
+                                                alt="{{ $namaMaskapai }}"
                                                 class="airline-logo">
                                         </div>
                                         @endif
@@ -707,7 +764,7 @@
                                         @if ($logoLanjut)
                                         <div class="airline-logo-circle">
                                             <img src="{{ $logoLanjut }}"
-                                                alt="{{ $maskapaiLanjut->name }}"
+                                                alt="{{ data_get($maskapaiLanjut, 'name') }}"
                                                 class="airline-logo">
                                         </div>
                                         @endif
@@ -719,10 +776,16 @@
 
                                         <div class="fw-semibold">
                                             {{ $namaTampil }}
+                                            @if ($isFromApi)
+                                            <span class="badge bg-info text-dark ms-1">API</span>
+                                            @endif
                                         </div>
 
                                         <small class="text-muted">
                                             {{ $kodeTampil }}
+                                            @if ($isFromApi && data_get($jadwal, 'nomor_penerbangan'))
+                                            · {{ data_get($jadwal, 'nomor_penerbangan') }}
+                                            @endif
                                         </small>
 
                                         @if ($punyaTransit)
@@ -730,7 +793,7 @@
                                             <span class="badge bg-warning text-dark">Transit</span>
                                             {{ $transitKode }}
                                             @if ($transitDurasi)
-                                            &middot; {{ $transitDurasi }}
+                                            · {{ $transitDurasi }}
                                             @endif
                                         </div>
                                         @endif
@@ -742,15 +805,15 @@
                             </td>
 
                             <td>
-                                <strong>{{ $berangkat->format('H:i') }}</strong>
+                                <strong>{{ $berangkatLabel }}</strong>
                             </td>
 
                             <td>
-                                <strong>{{ $sampai->format('H:i') }}</strong>
+                                <strong>{{ $sampaiLabel }}</strong>
                             </td>
 
                             <td>
-                                {{ $jam }}j {{ $sisa }}m
+                                {{ $durasiLabel }}
                             </td>
 
                             <td>
@@ -765,6 +828,7 @@
 
                             <td class="text-end px-4">
 
+                                @if (!$isFromApi)
                                 <a href="{{ route('travel.penerbangan.edit', $jadwal) }}"
                                     class="btn btn-sm btn-outline-secondary me-1">
 
@@ -784,6 +848,9 @@
                                     </button>
 
                                 </form>
+                                @else
+                                <span class="text-muted small">Dari API</span>
+                                @endif
 
                             </td>
                         </tr>
@@ -827,7 +894,6 @@
 
     </div>
 
-
     {{-- Template tersembunyi untuk di-capture jadi gambar --}}
     <div id="ticketTemplate">
 
@@ -863,12 +929,12 @@
             </div>
 
             <div class="kt-img-tanggal" id="imgTanggalLabel">
-                {{ now()->translatedFormat('l, d F Y') }}
+                {{ \Carbon\Carbon::parse($tanggalRef)->translatedFormat('l, d F Y') }}
             </div>
 
             @if ($bedaZona)
             <div class="kt-img-zona">
-                Jam berangkat {{ $tzAsalLabel }} &middot; jam tiba {{ $tzTujuanLabel }} (waktu setempat)
+                Jam berangkat {{ $tzAsalLabel }} · jam tiba {{ $tzTujuanLabel }} (waktu setempat)
             </div>
             @endif
 
@@ -879,7 +945,7 @@
         </div>
 
         <div class="kt-img-footer">
-            Kosikas Travel &middot; Teman Setia Perjalanan Anda &middot; Dibuat {{ now()->format('d/m/Y H:i') }}
+            Kosikas Travel · Teman Setia Perjalanan Anda · Dibuat {{ now()->format('d/m/Y H:i') }}
         </div>
 
     </div>
@@ -916,20 +982,24 @@
         ];
 
         const d = new Date(tanggalStr + 'T00:00:00');
+        if (Number.isNaN(d.getTime())) return tanggalStr;
 
         return `${hariNama[d.getDay()]}, ${d.getDate()} ${bulan[d.getMonth()]} ${d.getFullYear()}`;
     }
 
     // Ubah jam "HH:MM" jadi total menit, untuk perbandingan rentang waktu
     function parseMenit(waktuStr) {
+        if (!waktuStr || !waktuStr.includes(':') || waktuStr === '--:--') return -1;
         const [h, m] = waktuStr.split(':').map(Number);
+        if (Number.isNaN(h) || Number.isNaN(m)) return -1;
         return h * 60 + m;
     }
 
-    // Filter baris jadwal berdasarkan maskapai (pertama / lanjutan) & rentang waktu berangkat
+    // Filter baris jadwal berdasarkan maskapai, rentang waktu, dan status logo
     function filterJadwal() {
         const maskapaiFilter = document.getElementById('filterMaskapai').value;
         const waktuFilter = document.getElementById('filterWaktu').value;
+        const tampilTanpaLogo = document.getElementById('toggleTanpaLogo')?.checked ?? false;
 
         let rentang = null;
         if (waktuFilter) {
@@ -946,14 +1016,16 @@
         semuaRow.forEach(function(row) {
             const daftarMaskapaiId = (row.dataset.maskapaiIds || '').split(',');
             const berangkatMenit = parseMenit(row.dataset.berangkat);
+            const hasLogo = row.dataset.hasLogo === '1';
 
+            const cocokLogo = tampilTanpaLogo || hasLogo;
             const cocokMaskapai = !maskapaiFilter || daftarMaskapaiId.includes(maskapaiFilter);
-            const cocokWaktu = !rentang || (berangkatMenit >= rentang.dari && berangkatMenit <= rentang.sampai);
+            const cocokWaktu = !rentang || (berangkatMenit >= 0 && berangkatMenit >= rentang.dari && berangkatMenit <= rentang.sampai);
 
             const checkbox = row.querySelector('.jadwal-checkbox');
 
-            if (cocokMaskapai && cocokWaktu) {
-                // Baris yang sebelumnya tersembunyi (otomatis ter-uncheck) dicentang lagi saat muncul
+            if (cocokLogo && cocokMaskapai && cocokWaktu) {
+                // Baris yang sebelumnya tersembunyi dicentang lagi saat muncul
                 if (row.classList.contains('d-none') && checkbox) {
                     checkbox.checked = true;
                 }
@@ -961,7 +1033,7 @@
                 tampil++;
             } else {
                 row.classList.add('d-none');
-                // Baris yang tersembunyi otomatis di-uncheck supaya tidak ikut ke gambar
+                // Baris yang tersembunyi (termasuk tanpa logo) otomatis di-uncheck agar tidak ikut ke gambar
                 if (checkbox) checkbox.checked = false;
             }
         });
@@ -974,21 +1046,14 @@
         }
     }
 
-    // Reset kedua filter dan tampilkan semua baris kembali
+    // Reset filter & kembalikan toggle ke kondisi awal (sembunyikan tanpa logo)
     function resetFilterJadwal() {
         document.getElementById('filterMaskapai').value = '';
         document.getElementById('filterWaktu').value = '';
+        const toggleLogo = document.getElementById('toggleTanpaLogo');
+        if (toggleLogo) toggleLogo.checked = false;
 
-        document.querySelectorAll('.jadwal-row').forEach(function(row) {
-            row.classList.remove('d-none');
-            const checkbox = row.querySelector('.jadwal-checkbox');
-            if (checkbox) checkbox.checked = true;
-        });
-
-        syncCheckAllState();
-
-        const info = document.getElementById('filterInfoText');
-        if (info) info.textContent = '';
+        filterJadwal();
     }
 
     // Centang / hapus centang semua baris jadwal yang sedang terlihat
@@ -1087,7 +1152,7 @@
             const offsetKiri = lanjut ? 66 : 44;
 
             const transitHtml = transit ?
-                `<div class="kt-img-transit" style="padding-left:${offsetKiri}px;">Transit ${transit}${transitDurasi ? ' &middot; ' + transitDurasi : ''}</div>` :
+                `<div class="kt-img-transit" style="padding-left:${offsetKiri}px;">Transit ${transit}${transitDurasi ? ' · ' + transitDurasi : ''}</div>` :
                 '';
 
             bodyContainer.insertAdjacentHTML('beforeend', `
@@ -1113,7 +1178,7 @@
 
                     <div class="kt-img-row-bottom" style="padding-left:${offsetKiri}px;">
                         <div class="kt-img-jam">
-                            <div class="waktu">${berangkat} &rarr; ${tiba}</div>
+                            <div class="waktu">${berangkat} → ${tiba}</div>
                         </div>
                         <div class="durasi">${durasi}</div>
                     </div>
@@ -1131,8 +1196,8 @@
         }
 
         if (adaHargaKosong) {
-            const lanjut = confirm('Ada penerbangan yang belum diisi harga. Lanjutkan generate gambar?');
-            if (!lanjut) return;
+            const lanjutKonfirmasi = confirm('Ada penerbangan yang belum diisi harga. Lanjutkan generate gambar?');
+            if (!lanjutKonfirmasi) return;
         }
 
         const target = document.getElementById('ticketTemplate');
@@ -1156,10 +1221,8 @@
             target.style.left = '-99999px';
 
             const link = document.createElement('a');
-            const asalKode = '{{ $asal->code_iata ?? '
-            ' }}';
-            const tujuanKode = '{{ $tujuan->code_iata ?? '
-            ' }}';
+            const asalKode = @json(data_get($asal ?? null, 'code_iata', ''));
+            const tujuanKode = @json(data_get($tujuan ?? null, 'code_iata', ''));
 
             link.download = `Penerbangan_${asalKode}_${tujuanKode}_${tanggalInput || 'tanpa-tanggal'}.png`;
             link.href = canvas.toDataURL('image/png');
@@ -1174,5 +1237,12 @@
             console.error(err);
         });
     }
+
+    // Jalankan filter saat halaman selesai dimuat agar jumlah jadwal & checkbox langsung sinkron
+    document.addEventListener('DOMContentLoaded', function() {
+        if (document.getElementById('filterMaskapai')) {
+            filterJadwal();
+        }
+    });
 </script>
 @endpush
