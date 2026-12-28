@@ -6,7 +6,10 @@
 
     <div class="d-flex justify-content-between align-items-center mb-3">
         <h4 class="section-title mb-0"><i class="bi bi-receipt me-2"></i>Daftar Invoice</h4>
-        <div class="d-flex gap-2">
+        <div class="d-flex gap-2 flex-wrap">
+            <button type="button" id="bulkBtn" class="btn btn-success text-nowrap" data-bs-toggle="modal" data-bs-target="#paidModal" disabled>
+                <i class="bi bi-check2-all me-1"></i>Tandai lunas (<span>0</span>)
+            </button>
             <button type="button" class="btn btn-warning" data-bs-toggle="modal" data-bs-target="#hotelInvoiceModal">
                 <i class="bi bi-building me-1"></i>Buat Invoice Hotel
             </button>
@@ -76,6 +79,7 @@
             <table class="table table-hover align-middle mb-0">
                 <thead class="table-light">
                     <tr>
+                        <th style="width:1%"><input type="checkbox" id="bayarAll" class="form-check-input" aria-label="Pilih semua"></th>
                         <th>Kode Invoice</th>
                         <th>Tanggal</th>
                         <th>Nama Pemesan</th>
@@ -89,6 +93,12 @@
                 <tbody>
                     @forelse ($invoices as $invoice)
                         <tr>
+                            <td>
+                                @if (!$invoice->is_paid)
+                                    <input type="checkbox" class="form-check-input bayar-check" value="{{ $invoice->id }}"
+                                        data-total="{{ $invoice->items->sum('amount') }}" aria-label="Pilih invoice">
+                                @endif
+                            </td>
                             <td>
                                 @if ($invoice->invoice_code)
                                     <span class="badge bg-primary">{{ $invoice->invoice_code }}</span>
@@ -142,7 +152,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="8" class="text-center text-muted py-4">Belum ada data invoice.</td>
+                            <td colspan="9" class="text-center text-muted py-4">Belum ada data invoice.</td>
                         </tr>
                     @endforelse
                 </tbody>

@@ -256,6 +256,32 @@ class InvoiceController extends Controller
         return back()->with('success', 'Invoice ditandai lunas.');
     }
 
+    public function markPaidBulk(Request $request)
+    {
+        $data = $request->validate([
+            'ids'            => 'required|array|min:1',
+            'ids.*'          => 'integer|exists:invoices,id',
+            'paid_at'        => 'required|date|before_or_equal:today',
+            'payment_method' => 'required|string|max:100',
+        ]);
+
+        $jumlah = DB::transaction(function () use ($data) {
+            $invoices = Invoice::whereIn('id', $data['ids'])->where('is_paid', false)->get();
+            foreach ($invoices as $invoice) {
+                $invoice->syncFares(); // harga terbaru dikunci saat lunas
+                $invoice->update([
+                    'is_paid'        => true,
+                    'paid_at'        => $data['paid_at'],
+                    'payment_method' => $data['payment_method'],
+                ]);
+            }
+
+            return $invoices->count();
+        });
+
+        return back()->with('success', $jumlah . ' invoice ditandai lunas.');
+    }
+
     public function markUnpaid(Invoice $invoice)
     {
         $invoice->update(['is_paid' => false, 'paid_at' => null, 'payment_method' => null]);

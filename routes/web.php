@@ -40,6 +40,8 @@ Route::middleware('auth')->name('travel.')->group(function () {
 
     Route::get('piutang', [\App\Http\Controllers\PiutangController::class, 'index'])->name('piutang.index');
 
+    Route::patch('invoices-lunas', [InvoiceController::class, 'markPaidBulk'])->name('invoices.paid-bulk');
+
     // kalender 
     Route::get('calendar', [CalendarController::class, 'index'])->name('calendar.index');
     Route::get('calendar/events', [CalendarController::class, 'events'])->name('calendar.events');
