@@ -22,7 +22,9 @@ Route::post('/logout', [AuthController::class, 'logout'])
     ->middleware('auth')
     ->name('logout');
 
-Route::name('travel.')->group(function () {
+Route::middleware('auth')->name('travel.')->group(function () {
+    Route::get('dashboard', [\App\Http\Controllers\HomeController::class, 'index'])->name('home');
+
     Route::resource('bookings', BookingController::class)->except(['show']);
     Route::get('bookings/{booking}/pdf', [BookingController::class, 'pdf'])->name('bookings.pdf');
     Route::post('bookings/{booking}/duplicate', [BookingController::class, 'duplicate'])->name('bookings.duplicate');
@@ -32,6 +34,9 @@ Route::name('travel.')->group(function () {
     Route::resource('penerbangan', PenerbanganController::class)->except(['show']);
     Route::resource('invoices', InvoiceController::class)->except(['create']);
     Route::post('invoices/create-hotel', [InvoiceController::class, 'createHotel'])->name('invoices.create-hotel');
+
+    Route::patch('invoices/{invoice}/lunas', [InvoiceController::class, 'markPaid'])->name('invoices.paid');
+    Route::delete('invoices/{invoice}/lunas', [InvoiceController::class, 'markUnpaid'])->name('invoices.unpaid');
 
     // kalender 
     Route::get('calendar', [CalendarController::class, 'index'])->name('calendar.index');

@@ -16,17 +16,29 @@ class InvoiceController extends Controller
      */
     public function index(Request $request)
     {
-        $invoices = Invoice::when($request->q, function ($query) use ($request) {
-            $query->where('invoice_code', 'like', "%{$request->q}%")
-                ->orWhere('orderer_name', 'like', "%{$request->q}%");
+        // tanpa parameter = tahun berjalan; "tahun=" (kosong) = semua tahun
+        $tahun = $request->has('tahun') ? (int) $request->tahun : now()->year;
+        $daftarTahun = Invoice::selectRaw('YEAR(issued_date) as y')->distinct()->pluck('y')
+            ->push(now()->year)->filter()->unique()->sortDesc()->values();
+
+        $invoices = Invoice::when($tahun, fn($query) => $query->whereYear('issued_date', $tahun))
+            ->when($request->q, function ($query) use ($request) {
+            $query->where(fn($w) => $w->where('invoice_code', 'like', "%{$request->q}%")
+                ->orWhere('orderer_name', 'like', "%{$request->q}%"));
         })
-            ->withCount(['flightItems', 'extraItems'])
+            ->when(in_array($request->jenis, ['flight', 'hotel'], true), function ($query) use ($request) {
+                $query->whereHas('items', fn($i) => $i->where('type', $request->jenis));
+            })
+            ->when(in_array($request->status, ['lunas', 'belum'], true), fn($query) => $query->where('is_paid', $request->status === 'lunas'))
+            ->withCount(['flightItems', 'extraItems', 'hotelItems'])
             ->with('items')
             ->latest()
             ->paginate(10)
             ->withQueryString();
 
-        return view('invoices.index', compact('invoices'));
+        $invoices->getCollection()->each->syncFares();
+
+        return view('invoices.index', compact('invoices', 'tahun', 'daftarTahun'));
     }
 
     /**
@@ -44,6 +56,13 @@ class InvoiceController extends Controller
             ->orderByRaw('FIELD(id, ' . implode(',', $data['booking_ids']) . ')') // urut sesuai urutan dicentang
             ->get();
 
+        if ($bookings->contains(fn($b) => $b->invoiceItems()->exists())) {
+            return back()->with('error', 'Ada booking yang sudah ditagih di invoice lain.');
+        }
+        if ($bookings->contains(fn($b) => !$b->isIdr())) {
+            return back()->with('error', 'Hanya booking bermata uang IDR yang bisa dibuat invoice.');
+        }
+
         $invoice = DB::transaction(function () use ($bookings) {
             $firstPassenger = $bookings->first()?->passengers->first();
 
@@ -53,32 +72,7 @@ class InvoiceController extends Controller
             ]);
 
             foreach ($bookings as $i => $booking) {
-                $passengers = $booking->passengers;
-                $passengerLabel = $passengers->first()->name ?? '-';
-                if ($passengers->count() > 1) {
-                    $passengerLabel .= ' +' . ($passengers->count() - 1) . ' lainnya';
-                }
-
-                $legs = $booking->flights->map(function ($f) {
-                    return ($f->origin->code_iata ?? '') . '-' . ($f->destination->code_iata ?? '');
-                })->implode(' / ');
-
-                $dates = $booking->flights->pluck('departure_date')->unique()
-                    ->map(fn($d) => $d->translatedFormat('d M Y'))->implode(' / ');
-
-                $maskapaiNames = $booking->flights->pluck('maskapai.name')->filter()->unique()->implode(' / ');
-
-                InvoiceItem::create([
-                    'invoice_id'       => $invoice->id,
-                    'booking_id'       => $booking->id,
-                    'type'             => 'flight',
-                    'passenger_name'   => $passengerLabel,
-                    'maskapai_name'    => $maskapaiNames ?: '-',
-                    'route_text'       => $legs ?: '-',
-                    'flight_date_text' => $dates ?: '-',
-                    'amount'           => $booking->total_fare,
-                    'sort_order'       => $i,
-                ]);
+                $this->addFlightItem($invoice, $booking, $i);
             }
 
             return $invoice;
@@ -93,7 +87,13 @@ class InvoiceController extends Controller
      */
     public function edit(Invoice $invoice)
     {
-        $invoice->load('items');
+        $invoice->syncFares();
+
+        $bookings = Booking::with(['passengers', 'flights.origin', 'flights.destination'])
+            ->whereDoesntHave('invoiceItems')
+            ->latest()
+            ->get()
+            ->filter->isIdr();
 
         $existingHotelsJson = json_encode(
             $invoice->hotelItems->map(fn($h) => [
@@ -106,7 +106,7 @@ class InvoiceController extends Controller
             ])->values()
         );
 
-        return view('invoices.form', compact('invoice', 'existingHotelsJson'));
+        return view('invoices.form', compact('invoice', 'existingHotelsJson', 'bookings'));
     }
 
     /**
@@ -125,6 +125,11 @@ class InvoiceController extends Controller
             'signer_name'          => 'nullable|string|max:100',
             'notes'                => 'nullable|string|max:255',
 
+            'add_booking_ids'        => 'nullable|array',
+            'add_booking_ids.*'      => 'distinct|exists:bookings,id',
+            'remove_item_ids'        => 'nullable|array',
+            'remove_item_ids.*'      => 'integer',
+
             'extras'                 => 'nullable|array',
             'extras.*.label'         => 'required_with:extras|string|max:150',
             'extras.*.amount'        => 'required_with:extras|numeric', // boleh negatif
@@ -137,6 +142,14 @@ class InvoiceController extends Controller
             'hotels.*.checkout_date'   => 'nullable|date|after_or_equal:hotels.*.checkin_date',
             'hotels.*.amount'          => 'required_with:hotels|numeric',
         ]);
+
+        // hanya diperiksa saat kode diubah, agar invoice lama tetap bisa disimpan
+        if (!empty($data['invoice_code']) && $data['invoice_code'] !== $invoice->invoice_code) {
+            $request->validate(
+                ['invoice_code' => 'unique:invoices,invoice_code'],
+                ['invoice_code.unique' => 'Kode invoice sudah dipakai.']
+            );
+        }
 
         DB::transaction(function () use ($invoice, $data) {
             $invoice->update([
@@ -154,6 +167,19 @@ class InvoiceController extends Controller
             // ganti seluruh item 'extra' dengan yang baru dikirim
             $invoice->extraItems()->delete();
             $invoice->hotelItems()->delete();
+
+            // hanya item tiket milik invoice ini yang bisa dilepas
+            $invoice->flightItems()->whereIn('id', $data['remove_item_ids'] ?? [])->delete();
+
+            $next = (int) $invoice->flightItems()->max('sort_order') + 1;
+            $newBookings = Booking::with(['flights.origin', 'flights.destination', 'flights.maskapai', 'passengers'])
+                ->whereIn('id', $data['add_booking_ids'] ?? [])
+                ->whereDoesntHave('invoiceItems')
+                ->get()
+                ->filter->isIdr();
+            foreach ($newBookings as $booking) {
+                $this->addFlightItem($invoice, $booking, $next++);
+            }
 
             $baseSort = $invoice->flightItems()->count();
 
@@ -203,7 +229,7 @@ class InvoiceController extends Controller
      */
     public function show(Invoice $invoice)
     {
-        $invoice->load('items');
+        $invoice->syncFares();
 
         if (!$invoice->invoice_code) {
             $invoice->update(['invoice_code' => $this->generateInvoiceCode($invoice)]);
@@ -217,6 +243,26 @@ class InvoiceController extends Controller
         return $pdf->stream($prefix . $invoice->invoice_code . '.pdf');
     }
 
+    public function markPaid(Request $request, Invoice $invoice)
+    {
+        $data = $request->validate([
+            'paid_at'        => 'required|date|before_or_equal:today',
+            'payment_method' => 'required|string|max:100',
+        ]);
+
+        $invoice->syncFares(); // harga terbaru dikunci saat lunas
+        $invoice->update($data + ['is_paid' => true]);
+
+        return back()->with('success', 'Invoice ditandai lunas.');
+    }
+
+    public function markUnpaid(Invoice $invoice)
+    {
+        $invoice->update(['is_paid' => false, 'paid_at' => null, 'payment_method' => null]);
+
+        return back()->with('success', 'Status lunas dibatalkan.');
+    }
+
     /**
      * Hapus invoice beserta seluruh item-nya (cascade lewat foreign key).
      */
@@ -225,6 +271,36 @@ class InvoiceController extends Controller
         $invoice->delete();
 
         return back()->with('success', 'Invoice berhasil dihapus.');
+    }
+
+    private function addFlightItem(Invoice $invoice, Booking $booking, int $sort): void
+    {
+        $passengers = $booking->passengers;
+        $passengerLabel = $passengers->first()->name ?? '-';
+        if ($passengers->count() > 1) {
+            $passengerLabel .= ' +' . ($passengers->count() - 1) . ' lainnya';
+        }
+
+        $legs = $booking->flights->map(function ($f) {
+            return ($f->origin->code_iata ?? '') . '-' . ($f->destination->code_iata ?? '');
+        })->implode(' / ');
+
+        $dates = $booking->flights->pluck('departure_date')->unique()
+            ->map(fn($d) => $d->translatedFormat('d M Y'))->implode(' / ');
+
+        $maskapaiNames = $booking->flights->pluck('maskapai.name')->filter()->unique()->implode(' / ');
+
+        InvoiceItem::create([
+            'invoice_id'       => $invoice->id,
+            'booking_id'       => $booking->id,
+            'type'             => 'flight',
+            'passenger_name'   => $passengerLabel,
+            'maskapai_name'    => $maskapaiNames ?: '-',
+            'route_text'       => $legs ?: '-',
+            'flight_date_text' => $dates ?: '-',
+            'amount'           => $booking->total_fare,
+            'sort_order'       => $sort,
+        ]);
     }
 
     /**
@@ -243,7 +319,13 @@ class InvoiceController extends Controller
         // P = ada tiket pesawat, H = hotel-only (tanpa tiket sama sekali)
         $prefix = $invoice->flightItems()->exists() ? 'P' : 'H';
 
-        return $prefix . $date . $initials;
+        $base = $prefix . $date . $initials;
+        $code = $base;
+        for ($n = 2; Invoice::where('invoice_code', $code)->whereKeyNot($invoice->id)->exists(); $n++) {
+            $code = "{$base}-{$n}";
+        }
+
+        return $code;
     }
 
     /**

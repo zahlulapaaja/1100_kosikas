@@ -10,8 +10,7 @@
         @endauth
 
         <a class="navbar-brand kt-brand d-flex align-items-center gap-2 me-auto" href="{{ url('/') }}">
-            <span class="kt-brand-mark"><i class="bi bi-airplane-engines-fill"></i></span>
-            <span class="kt-brand-text d-none d-sm-inline">Kosikas<strong>Travel</strong></span>
+            <img src="{{ asset('images/logo-kosikas-web.png') }}" alt="Kosikas Aceh" class="kt-logo">
         </a>
 
         <div class="d-flex align-items-center gap-2">
@@ -35,8 +34,8 @@
                         <span class="d-none d-md-inline">{{ auth()->user()->name ?? 'Pengguna' }}</span>
                     </button>
                     <ul class="dropdown-menu dropdown-menu-end shadow-sm">
-                        <li><a class="dropdown-item" href="#"><i class="bi bi-person me-2"></i>Profil</a></li>
-                        <li><a class="dropdown-item" href="#"><i class="bi bi-gear me-2"></i>Pengaturan</a></li>
+                        <li><span class="dropdown-item disabled"><i class="bi bi-person me-2"></i>Profil <small class="kt-soon">Segera hadir</small></span></li>
+                        <li><span class="dropdown-item disabled"><i class="bi bi-gear me-2"></i>Pengaturan <small class="kt-soon">Segera hadir</small></span></li>
                         <li>
                             <hr class="dropdown-divider">
                         </li>

@@ -24,6 +24,16 @@ class Booking extends Model
         'total_fare'  => 'decimal:2',
     ];
 
+    public function invoiceItems()
+    {
+        return $this->hasMany(InvoiceItem::class);
+    }
+
+    public function isIdr(): bool
+    {
+        return in_array(strtoupper(trim((string) $this->currency)), ['', 'IDR'], true);
+    }
+
     public function flights()
     {
         return $this->hasMany(Flight::class)->orderBy('departure_date');

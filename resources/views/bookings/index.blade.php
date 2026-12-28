@@ -24,7 +24,7 @@
 <div class="card card-section mb-3">
     <div class="card-body">
         <form method="GET" id="filterForm" class="row g-2">
-            <div class="col-md-9">
+            <div class="col-md-7">
                 <div class="input-group">
                     <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
                     <input type="text" name="q" id="searchInput" value="{{ request('q') }}"
@@ -32,6 +32,14 @@
                         placeholder="Cari berdasarkan PNR atau nama penumpang...">
                 </div>
             </div>
+            <div class="col-md-2">
+                    <select name="tahun" id="tahunSelect" class="form-select" aria-label="Tahun terbit">
+                        <option value="">Semua tahun</option>
+                        @foreach ($daftarTahun as $y)
+                            <option value="{{ $y }}" @selected($tahun === (int) $y)>{{ $y }}</option>
+                        @endforeach
+                    </select>
+                </div>
             <div class="col-md-3">
                 <div class="input-group">
                     <span class="input-group-text bg-white">Tampilkan</span>
@@ -70,9 +78,10 @@
                     @forelse ($bookings as $booking)
                     <tr>
                         <td>
-                            <input type="checkbox" class="booking-checkbox" value="{{ $booking->id }}">
+                            <input type="checkbox" class="booking-checkbox" value="{{ $booking->id }}" @disabled($booking->invoice_items_count || !$booking->isIdr())>
                         </td>
-                        <td><span class="badge bg-primary">{{ $booking->pnr }}</span></td>
+                        <td><span class="badge bg-primary">{{ $booking->pnr }}</span>
+                            @if ($booking->invoice_items_count) <span class="badge text-bg-secondary">Sudah ditagih</span> @endif</td>
                         <td>{{ $booking->passengers->first()->name ?? '-' }}</td>
                         <td>{{ $booking->issued_date->translatedFormat('d M Y') }}</td>
                         <td>{{ $booking->flights->first()->departure_date->format('d-m-Y') }}</td>
@@ -170,7 +179,7 @@
     // Delegasi event, jadi tetap jalan setelah tabel diganti hasil pencarian
     document.addEventListener('change', function(e) {
         if (e.target.id === 'checkAll') {
-            document.querySelectorAll('.booking-checkbox').forEach(cb => cb.checked = e.target.checked);
+            document.querySelectorAll('.booking-checkbox:not(:disabled)').forEach(cb => cb.checked = e.target.checked);
             updateInvoiceButton();
         } else if (e.target.classList.contains('booking-checkbox')) {
             updateInvoiceButton();
@@ -230,6 +239,7 @@
     });
 
     perPageSelect.addEventListener('change', loadList);
+    document.getElementById('tahunSelect').addEventListener('change', loadList);
 
     filterForm.addEventListener('submit', function(e) {
         e.preventDefault();

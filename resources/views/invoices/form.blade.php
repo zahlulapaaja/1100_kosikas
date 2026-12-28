@@ -15,8 +15,8 @@
                 @endforeach
             </ul>
         </div>
-        <div id="formErrors" class="alert alert-danger d-none"></div>
     @endif
+    <div id="formErrors" class="alert alert-danger d-none"></div>
 
     <form id="invoiceForm" action="{{ route('travel.invoices.update', $invoice) }}" method="POST">
         @csrf
@@ -56,7 +56,7 @@
         <div class="card card-section mb-4">
             <div class="card-body">
                 <h5 class="section-title mb-3"><i class="bi bi-airplane-engines-fill me-2"></i>Tiket Pesawat</h5>
-                <table class="table table-bordered align-middle mb-0">
+                <div class="table-responsive"><table class="table table-bordered align-middle mb-0">
                     <thead>
                         <tr>
                             <th>No.</th>
@@ -65,6 +65,7 @@
                             <th>Rute</th>
                             <th>Waktu</th>
                             <th class="text-end">Harga Tiket</th>
+                            <th>Lepas</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -76,12 +77,29 @@
                                 <td>{{ $item->route_text }}</td>
                                 <td>{{ $item->flight_date_text }}</td>
                                 <td class="text-end">{{ number_format($item->amount, 0, ',', '.') }}</td>
+                                <td class="text-center"><input type="checkbox" class="form-check-input" name="remove_item_ids[]"
+                                        value="{{ $item->id }}" aria-label="Lepas tiket ini"></td>
                             </tr>
                         @endforeach
                     </tbody>
-                </table>
+                </table></div>
+
+                <label for="bookingSearch" class="form-label mt-3">Tambah booking pesawat</label>
+                <input type="search" id="bookingSearch" class="form-control mb-2" placeholder="Cari PNR, nama, atau rute">
+                <div class="border rounded p-2 overflow-auto" style="max-height:240px">
+                    @forelse ($bookings as $booking)
+                        <label class="form-check booking-option mb-1">
+                            <input type="checkbox" class="form-check-input" name="add_booking_ids[]" value="{{ $booking->id }}">
+                            <span class="form-check-label">{{ $booking->pnr }} · {{ $booking->passengers->first()?->name ?? '-' }}
+                                · {{ $booking->flights->map(fn($f) => ($f->origin?->code_iata) . '-' . ($f->destination?->code_iata))->implode(' / ') }}
+                                · <strong>{{ $booking->currency }} {{ number_format($booking->total_fare, 0, ',', '.') }}</strong></span>
+                        </label>
+                    @empty
+                        <div class="text-muted small">Tidak ada booking lain.</div>
+                    @endforelse
+                </div>
                 <div class="form-text mt-2">Harga tiket otomatis diambil dari Total Fare tiap booking. Untuk mengubahnya,
-                    edit e-ticket terkait.</div>
+                    edit e-ticket terkait (invoice lunas tidak ikut berubah). Penambahan dan pelepasan berlaku setelah disimpan.</div>
             </div>
         </div>
 
@@ -122,6 +140,13 @@
 @endsection
 
 @push('scripts')
+    <script>
+        document.getElementById('bookingSearch').addEventListener('input', function() {
+            const q = this.value.toLowerCase();
+            document.querySelectorAll('.booking-option').forEach(el => el.classList.toggle('d-none', !el.textContent.toLowerCase().includes(q)));
+        });
+        document.getElementById('bookingSearch').addEventListener('keydown', e => e.key === 'Enter' && e.preventDefault());
+    </script>
     <script>
         const existingExtras = @json($invoice->extraItems->map(fn($e) => ['label' => $e->label, 'amount' => $e->amount])->values());
         let extraIndex = 0;

@@ -50,6 +50,24 @@ class Invoice extends Model
         return $this->items()->where('type', 'extra');
     }
 
+    /**
+     * Samakan harga tiket dengan total_fare booking. Invoice lunas tidak diubah.
+     */
+    public function syncFares(): void
+    {
+        $this->load('items.booking');
+
+        if ($this->is_paid) {
+            return;
+        }
+
+        foreach ($this->items as $item) {
+            if ($item->type === 'flight' && $item->booking && $item->amount != $item->booking->total_fare) {
+                $item->update(['amount' => $item->booking->total_fare]);
+            }
+        }
+    }
+
     public function getTotalAttribute()
     {
         return $this->items->sum('amount');

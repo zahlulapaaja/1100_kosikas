@@ -14,16 +14,6 @@
 
     <div class="offcanvas-body d-flex flex-column p-0">
 
-        <div class="kt-sidebar-brand d-none d-lg-flex align-items-center">
-            <span class="kt-brand-mark"><i class="bi bi-airplane-engines-fill"></i></span>
-            <div class="lh-sm">
-                <div class="kt-brand-text">Kosikas<strong>Travel</strong></div>
-                <div class="kt-sidebar-tag">Modul E-Tiket</div>
-            </div>
-        </div>
-        <div class="kt-perforation d-none d-lg-block"></div>
-        <div class="kt-barcode d-none d-lg-block"></div>
-
         <nav class="kt-sidebar-nav flex-grow-1">
 
             <div class="kt-nav-section">Menu Utama</div>
@@ -33,23 +23,21 @@
             </a>
 
             <a href="{{ $ktRoute('travel.penerbangan.index') }}"
-                class="kt-nav-link {{ $ktActive('travel.penerbangan.index') }}">
+                class="kt-nav-link {{ $ktActive('travel.penerbangan.*') }}">
                 <i class="bi bi-ticket-perforated"></i><span>Daftar Penerbangan</span>
             </a>
 
             <a href="{{ $ktRoute('travel.bookings.index') }}"
-                class="kt-nav-link {{ $ktActive('travel.bookings.index', 'travel.bookings.show') }}">
+                class="kt-nav-link {{ $ktActive('travel.bookings.*') }}">
                 <i class="bi bi-journal-text"></i><span>Daftar Booking</span>
             </a>
 
             <a href="{{ $ktRoute('travel.invoices.index') }}"
-                class="kt-nav-link {{ $ktActive('travel.invoices.index', 'travel.invoices.show') }}">
+                class="kt-nav-link {{ $ktActive('travel.invoices.*') }}">
                 <i class="bi bi-journal-text"></i><span>Daftar Invoices</span>
             </a>
 
-            <a href="{{ $ktRoute('travel.piutang.index') }}" class="kt-nav-link {{ $ktActive('travel.piutang.*') }}">
-                <i class="bi bi-cash-stack"></i><span>Daftar Piutang</span>
-            </a>
+            <span class="kt-nav-link disabled" aria-disabled="true"><i class="bi bi-cash-stack"></i><span>Daftar Piutang</span><small class="kt-soon">Segera hadir</small></span>
 
             <a href="{{ $ktRoute('travel.calendar.index') }}"
                 class="kt-nav-link {{ $ktActive('travel.calendar.index') }}">
@@ -71,9 +59,7 @@
         </nav>
 
         <div class="kt-sidebar-footer">
-            <a href="{{ url('/') }}">
-                <i class="bi bi-grid-3x3-gap"></i><span>Kembali ke Semua Modul</span>
-            </a>
+            <span class="kt-nav-link disabled" aria-disabled="true"><i class="bi bi-grid-3x3-gap"></i><span>Semua Modul</span><small class="kt-soon">Segera hadir</small></span>
         </div>
 
     </div>

@@ -20,13 +20,19 @@ class BookingController extends Controller
             ? (int) $request->per_page
             : 10;
 
-        $bookings = Booking::when($request->q, function ($query) use ($request) {
-            $query->where('pnr', 'like', "%{$request->q}%")
+        // tanpa parameter = tahun berjalan; "tahun=" (kosong) = semua tahun
+        $tahun = $request->has('tahun') ? (int) $request->tahun : now()->year;
+        $daftarTahun = Booking::selectRaw('YEAR(issued_date) as y')->distinct()->pluck('y')
+            ->push(now()->year)->filter()->unique()->sortDesc()->values();
+
+        $bookings = Booking::when($tahun, fn($query) => $query->whereYear('issued_date', $tahun))
+            ->when($request->q, function ($query) use ($request) {
+            $query->where(fn($w) => $w->where('pnr', 'like', "%{$request->q}%")
                 ->orWhereHas('passengers', function ($q) use ($request) {
                     $q->where('name', 'like', "%{$request->q}%");
-                });
+                }));
         })
-            ->withCount(['flights', 'passengers'])
+            ->withCount(['flights', 'passengers', 'invoiceItems'])
             ->with([
                 'flights' => fn($q) => $q->orderBy('id')->limit(1)->with('maskapai'),
                 'passengers' => fn($q) => $q->orderBy('id')->limit(1),
@@ -35,7 +41,7 @@ class BookingController extends Controller
             ->paginate($perPage)
             ->withQueryString();
 
-        return view('bookings.index', compact('bookings'));
+        return view('bookings.index', compact('bookings', 'tahun', 'daftarTahun'));
     }
 
     /**
@@ -154,6 +160,10 @@ class BookingController extends Controller
      */
     public function destroy(Booking $booking)
     {
+        if ($booking->invoiceItems()->exists()) {
+            return back()->with('error', 'Booking sudah ditagih. Lepas dulu dari invoice sebelum menghapus.');
+        }
+
         $booking->delete();
 
         return back()->with('success', 'E-ticket berhasil dihapus.');
@@ -230,7 +240,7 @@ class BookingController extends Controller
             'agency_tagline' => 'nullable|string|max:150',
             'pnr'            => 'required|string|max:20',
             'issued_date'    => 'required|date',
-            'currency'       => 'nullable|string|max:10',
+            'currency'       => 'nullable|in:IDR',
             'total_fare'     => 'required|numeric|min:0',
             'fare_note'      => 'nullable|string|max:255',
 

@@ -6,10 +6,8 @@
     <div class="kt-auth-card">
 
         <div class="text-center mb-4">
-            <span class="kt-brand-mark kt-brand-mark-lg d-inline-flex align-items-center justify-content-center">
-                <i class="bi bi-airplane-engines-fill"></i>
-            </span>
-            <h4 class="kt-page-title mt-3 mb-1">Masuk ke Kosikas<span class="text-warning">Travel</span></h4>
+            <img src="{{ asset('images/logo-kosikas-web.png') }}" alt="Kosikas Aceh" class="kt-logo-lg">
+            <h1 class="h5 fw-semibold mt-3 mb-1">Masuk ke akun Anda</h1>
             <p class="text-muted small mb-0">Kelola booking &amp; e-ticket dalam satu tempat.</p>
         </div>
 

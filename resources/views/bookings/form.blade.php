@@ -72,8 +72,10 @@
                 </div>
                 <div class="col-md-2">
                     <label class="form-label">Mata Uang</label>
-                    <input type="text" name="currency" class="form-control"
-                        value="{{ old('currency', $booking->currency ?? 'IDR') }}">
+                    <input type="text" name="currency" class="form-control" value="IDR" readonly>
+                    @if (!empty($booking?->currency) && strtoupper($booking->currency) !== 'IDR')
+                        <div class="form-text text-danger">Sebelumnya {{ $booking->currency }}. Ubah Total Fare ke Rupiah.</div>
+                    @endif
                 </div>
                 <div class="col-md-2">
                     <label class="form-label">Total Fare</label>
