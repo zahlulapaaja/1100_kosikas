@@ -38,6 +38,8 @@ Route::middleware('auth')->name('travel.')->group(function () {
     Route::patch('invoices/{invoice}/lunas', [InvoiceController::class, 'markPaid'])->name('invoices.paid');
     Route::delete('invoices/{invoice}/lunas', [InvoiceController::class, 'markUnpaid'])->name('invoices.unpaid');
 
+    Route::get('piutang', [\App\Http\Controllers\PiutangController::class, 'index'])->name('piutang.index');
+
     // kalender 
     Route::get('calendar', [CalendarController::class, 'index'])->name('calendar.index');
     Route::get('calendar/events', [CalendarController::class, 'events'])->name('calendar.events');

@@ -37,7 +37,7 @@
                 <i class="bi bi-journal-text"></i><span>Daftar Invoices</span>
             </a>
 
-            <span class="kt-nav-link disabled" aria-disabled="true"><i class="bi bi-cash-stack"></i><span>Daftar Piutang</span><small class="kt-soon">Segera hadir</small></span>
+            <a href="{{ $ktRoute('travel.piutang.index') }}" class="kt-nav-link {{ $ktActive('travel.piutang.*') }}"><i class="bi bi-cash-stack"></i><span>Daftar Piutang</span></a>
 
             <a href="{{ $ktRoute('travel.calendar.index') }}"
                 class="kt-nav-link {{ $ktActive('travel.calendar.index') }}">

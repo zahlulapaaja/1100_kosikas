@@ -12,7 +12,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        if (! app()->environment('local')) {
+            // sesuaikan dengan lokasi public_html di hosting Anda
+            $this->app->usePublicPath(base_path('../public_html'));
+        }
     }
 
     /**

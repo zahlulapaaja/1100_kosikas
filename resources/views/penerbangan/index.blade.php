@@ -381,7 +381,7 @@
     $logo = data_get($mk, 'logo');
     $kode = data_get($mk, 'code_iata');
 
-    if ($logo && file_exists(public_path($logo))) {
+    if ($logo) {
     return asset($logo);
     }
 
