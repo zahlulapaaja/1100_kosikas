@@ -100,6 +100,11 @@
                                 <i class="bi bi-file-earmark-pdf"></i>
                             </a>
 
+                            <a href="{{ route('travel.bookings.pdf', $booking) }}" download
+                                class="btn btn-sm btn-outline-dark" title="Download PDF">
+                                <i class="bi bi-download"></i>
+                            </a>
+
                             <form action="{{ route('travel.bookings.duplicate', $booking) }}" method="POST"
                                 class="d-inline"
                                 onsubmit="return confirm('Duplikat e-ticket dengan PNR {{ $booking->pnr }}? Data penerbangan &amp; penumpang akan disalin ke draft baru.');">
